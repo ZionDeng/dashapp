@@ -1,31 +1,39 @@
 import dash
 from dash import dcc, html
-import plotly.express as px
-import pandas as pd
+from dash.dependencies import Input, Output
 
-# 示例数据
-df = pd.DataFrame({
-    "水果": ["苹果", "橙子", "香蕉", "苹果", "橙子", "香蕉"],
-    "数量": [4, 1, 2, 2, 4, 5],
-    "城市": ["北京", "北京", "北京", "上海", "上海", "上海"]
-})
+app = dash.Dash(__name__, suppress_callback_exceptions=True)
 
-fig = px.bar(df, x="水果", y="数量", color="城市", barmode="group")
-
-app = dash.Dash(__name__)
-
-app.layout = html.Div(children=[
-    html.H1(children='水果销售情况'),
-    
-    html.Div(children='''
-        各城市水果销售对比
-    '''),
-    
-    dcc.Graph(
-        id='example-graph',
-        figure=fig
-    )
+app.layout = html.Div([
+    dcc.Location(id='url', refresh=False),
+    html.Div(id='page-content')
 ])
+
+index_page = html.Div([
+    dcc.Link('前往页面1', href='/page-1'),
+    html.Br(),
+    dcc.Link('前往页面2', href='/page-2'),
+])
+
+page_1_layout = html.Div([
+    html.H1('页面 1'),
+    dcc.Link('返回首页', href='/'),
+])
+
+page_2_layout = html.Div([
+    html.H1('页面 2'),
+    dcc.Link('返回首页', href='/'),
+])
+
+@app.callback(Output('page-content', 'children'),
+              Input('url', 'pathname'))
+def display_page(pathname):
+    if pathname == '/page-1':
+        return page_1_layout
+    elif pathname == '/page-2':
+        return page_2_layout
+    else:
+        return index_page
 
 if __name__ == '__main__':
     app.run(debug=True)
