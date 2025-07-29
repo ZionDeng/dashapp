@@ -1,0 +1,11 @@
+/* 页面1专用样式 */
+#page1-styles {
+    /* 可以在这里添加只对页面1生效的样式 */
+}
+
+.graph-container {
+    border: 1px solid #dee2e6;
+    border-radius: 5px;
+    padding: 15px;
+    margin-bottom: 20px;
+}
