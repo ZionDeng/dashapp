@@ -1,2 +1,9 @@
 # pyc
 *.pyc
+
+# data 
+*.csv
+
+# test 
+t.* 
+tpy.py
