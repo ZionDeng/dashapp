@@ -10,7 +10,8 @@ def create_sidebar():
             dbc.Nav(
                 [
                     dbc.NavLink("首页", href="/home", active="exact"),
-                    dbc.NavLink("页面1", href="/page1", active="exact"),
+                    dbc.NavLink("查看", href="/view", active="exact"),
+                    dbc.NavLink("修改", href="/update", active="exact")
                 ],
                 vertical=True,
                 pills=True,

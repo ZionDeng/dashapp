@@ -7,3 +7,9 @@
 # test 
 t.* 
 tpy.py
+
+# json 
+*.json
+
+# private 
+private

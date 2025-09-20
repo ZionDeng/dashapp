@@ -37,7 +37,8 @@ app.layout = html.Div([
 page_registry = {
     '/': home.layout,
     '/home': home.layout,
-    '/page1': page1.layout
+    '/view': page1.layout,
+    '/update': page2.layout
 }
 
 # 回调函数 - 根据URL显示不同页面
