@@ -223,8 +223,8 @@ layout = dbc.Container([
     # 标题
     dbc.Row([
         dbc.Col([
-            html.H1("JSON数据编辑器", className="text-center my-4"),
-            html.H5("编辑 data.json 文件", className="text-center text-muted mb-4"),
+            html.H1("Mover手动操作", className="text-center my-4"),
+            html.H5("编辑Mover数据", className="text-center text-muted mb-4"),
             html.Hr()
         ])
     ]),
