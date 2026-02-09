@@ -4,17 +4,81 @@ import dash_bootstrap_components as dbc
 import json
 import os
 from datetime import datetime
+import requests
+
+# API服务器地址
+API_BASE_URL = "http://localhost:8000"
 
 # 初始化应用
 
 # 加载数据
 def load_data():
-    with open('config/data.json', 'r') as f:
-        return json.load(f)
+    try:
+        response = requests.get(f"{API_BASE_URL}/data")
+        response.raise_for_status()
+        return response.json()
+    except requests.exceptions.RequestException as e:
+        print(f"API请求失败: {e}")
+        return {}
 
 def save_data(data):
-    with open('data.json', 'w') as f:
-        json.dump(data, f, indent=2)
+    """通过API保存数据"""
+    try:
+        # 遍历所有需要修改的字段
+        saved_paths = []
+        for field_id, value in data.items():
+            # 构造路径和值
+            if "/" in field_id:
+                path = field_id
+            else:
+                # 处理嵌套路径
+                parts = field_id.replace("[", "/").replace("]", "").replace("-", "/").split("/")
+                path = "/".join(parts)
+            
+            # 通过API更新
+            update_response = requests.post(
+                f"{API_BASE_URL}/update",
+                json={"path": path, "value": value}
+            )
+            
+            if update_response.status_code == 200:
+                saved_paths.append(path)
+            else:
+                print(f"更新 {path} 失败: {update_response.status_code} - {update_response.text}")
+        
+        return True if saved_paths else False
+    except Exception as e:
+        print(f"保存数据时发生错误: {e}")
+        return False
+
+def update_via_api(path, value):
+    """通过API更新单个值"""
+    try:
+        response = requests.post(
+            f"{API_BASE_URL}/update",
+            json={"path": path, "value": value}
+        )
+        response.raise_for_status()
+        return response.json()
+    except requests.exceptions.HTTPError as e:
+        error_msg = f"更新失败: "
+        if e.response.status_code == 403:
+            error_msg += "自动模式下禁止修改数据，请先将auto设置为false"
+        else:
+            error_msg += str(e)
+        return {"error": error_msg}
+    except requests.exceptions.RequestException as e:
+        return {"error": f"API请求失败: {str(e)}"}
+
+def reload_via_api():
+    """通过API重新加载数据"""
+    try:
+        response = requests.get(f"{API_BASE_URL}/reload")
+        response.raise_for_status()
+        return response.json()
+    except requests.exceptions.RequestException as e:
+        print(f"重新加载失败: {e}")
+        return {}
 
 # 初始数据
 mover_data = load_data()
@@ -219,12 +283,13 @@ layout = dbc.Container([
     dcc.Store(id='data-store', data=mover_data),
     dcc.Store(id='modified-data', data={}),
     dcc.Interval(id='auto-save-interval', interval=30000, n_intervals=0),  # 30秒自动保存
+    dcc.Store(id='api-status', data={'last_error': None}),
     
     # 标题
     dbc.Row([
         dbc.Col([
             html.H1("Mover手动操作", className="text-center my-4"),
-            html.H5("编辑Mover数据", className="text-center text-muted mb-4"),
+            html.H5("编辑Mover数据（通过API）", className="text-center text-muted mb-4"),
             html.Hr()
         ])
     ]),
@@ -247,6 +312,13 @@ layout = dbc.Container([
                     ])
                 ])
             ], className="mb-4")
+        ])
+    ]),
+    
+    # API状态显示
+    dbc.Row([
+        dbc.Col([
+            html.Div(id="api-error-alert", className="mb-3")
         ])
     ]),
     
@@ -349,15 +421,15 @@ def create_overview_tab(data):
                 dbc.CardHeader("系统概览"),
                 dbc.CardBody([
                     dbc.Row([
-                        create_status_indicator(data["initialized"], "已初始化"),
-                        create_status_indicator(data["state"]["thingExist"], "物体存在"),
+                        create_status_indicator(data.get("initialized", False), "已初始化"),
+                        create_status_indicator(data.get("state", {}).get("thingExist", False), "物体存在"),
                     ]),
                     html.Hr(),
                     dbc.Row([
-                        create_numeric_display(data["command"]["speed"], "当前速度", "units"),
-                        create_numeric_display(data["command"]["distance"], "距离", "mm"),
-                        create_numeric_display(data["drive"]["force"], "力", "N"),
-                        create_numeric_display(data["state"]["error"], "错误码", "")
+                        create_numeric_display(data.get("command", {}).get("speed", 0), "当前速度", "units"),
+                        create_numeric_display(data.get("command", {}).get("distance", 0), "距离", "mm"),
+                        create_numeric_display(data.get("drive", {}).get("force", 0), "力", "N"),
+                        create_numeric_display(data.get("state", {}).get("error", 0), "错误码", "")
                     ])
                 ])
             ])
@@ -365,7 +437,7 @@ def create_overview_tab(data):
     ])
 
 def create_state_tab(data):
-    state_data = data["state"]
+    state_data = data.get("state", {})
     return dbc.Row([
         dbc.Col([
             dbc.Card([
@@ -383,23 +455,23 @@ def create_state_tab(data):
     ])
 
 def create_status_tab(data):
-    status_data = data["status"]
+    status_data = data.get("status", {})
     return dbc.Row([
         dbc.Col([
             dbc.Card([
                 dbc.CardHeader("运行状态"),
                 dbc.CardBody([
                     dbc.Row([
-                        create_status_indicator(status_data["stop"], "停止"),
-                        create_status_indicator(status_data["start"], "启动"),
-                        create_status_indicator(status_data["fast"], "快速"),
-                        create_status_indicator(status_data["wait"], "等待")
+                        create_status_indicator(status_data.get("stop", False), "停止"),
+                        create_status_indicator(status_data.get("start", False), "启动"),
+                        create_status_indicator(status_data.get("fast", False), "快速"),
+                        create_status_indicator(status_data.get("wait", False), "等待")
                     ]),
                     dbc.Row([
-                        create_status_indicator(status_data["slow"], "慢速"),
-                        create_status_indicator(status_data["opareaOperate"], "操作区域运行"),
-                        create_status_indicator(status_data["opareaMoved"], "操作区域移动"),
-                        create_status_indicator(status_data["allowUnlift"], "允许解除")
+                        create_status_indicator(status_data.get("slow", False), "慢速"),
+                        create_status_indicator(status_data.get("opareaOperate", False), "操作区域运行"),
+                        create_status_indicator(status_data.get("opareaMoved", False), "操作区域移动"),
+                        create_status_indicator(status_data.get("allowUnlift", False), "允许解除")
                     ])
                 ])
             ])
@@ -407,17 +479,17 @@ def create_status_tab(data):
     ])
 
 def create_sensors_tab(data):
-    sensors_data = data["sensors"]
+    sensors_data = data.get("sensors", {})
     return dbc.Row([
         dbc.Col([
             dbc.Card([
                 dbc.CardHeader("传感器状态"),
                 dbc.CardBody([
                     dbc.Row([
-                        create_status_indicator(sensors_data["lower"], "下限传感器"),
-                        create_status_indicator(sensors_data["upper"], "上限传感器"),
-                        create_status_indicator(sensors_data["infeed"], "进料传感器"),
-                        create_status_indicator(sensors_data["outfeed"], "出料传感器")
+                        create_status_indicator(sensors_data.get("lower", False), "下限传感器"),
+                        create_status_indicator(sensors_data.get("upper", False), "上限传感器"),
+                        create_status_indicator(sensors_data.get("infeed", False), "进料传感器"),
+                        create_status_indicator(sensors_data.get("outfeed", False), "出料传感器")
                     ]),
                     html.Hr(),
                     html.H5("信号状态", className="mt-3"),
@@ -433,11 +505,11 @@ def create_sensors_tab(data):
                                 data=[
                                     {
                                         "signal": f"信号 {i+1}",
-                                        "slowDown": "✅" if sig["slowDown"] else "❌",
-                                        "inPosition": "✅" if sig["inPosition"] else "❌",
-                                        "overTravel": "✅" if sig["overTravel"] else "❌"
+                                        "slowDown": "✅" if sig.get("slowDown", False) else "❌",
+                                        "inPosition": "✅" if sig.get("inPosition", False) else "❌",
+                                        "overTravel": "✅" if sig.get("overTravel", False) else "❌"
                                     }
-                                    for i, sig in enumerate(sensors_data["signals"])
+                                    for i, sig in enumerate(sensors_data.get("signals", []))
                                 ],
                                 style_cell={'textAlign': 'center'},
                                 style_header={'fontWeight': 'bold'}
@@ -450,23 +522,23 @@ def create_sensors_tab(data):
     ])
 
 def create_command_tab(data):
-    command_data = data["command"]
+    command_data = data.get("command", {})
     return dbc.Row([
         dbc.Col([
             dbc.Card([
                 dbc.CardHeader("命令信息"),
                 dbc.CardBody([
                     dbc.Row([
-                        create_status_indicator(command_data["forward"], "前进"),
-                        create_status_indicator(command_data["backward"], "后退"),
-                        create_status_indicator(command_data["fast"], "快速"),
-                        create_status_indicator(command_data["slow"], "慢速")
+                        create_status_indicator(command_data.get("forward", False), "前进"),
+                        create_status_indicator(command_data.get("backward", False), "后退"),
+                        create_status_indicator(command_data.get("fast", False), "快速"),
+                        create_status_indicator(command_data.get("slow", False), "慢速")
                     ]),
                     html.Hr(),
                     dbc.Row([
-                        create_numeric_display(command_data["speed"], "速度", "units"),
-                        create_numeric_display(command_data["distance"], "距离", "mm"),
-                        create_status_indicator(command_data["running"], "运行中")
+                        create_numeric_display(command_data.get("speed", 0), "速度", "units"),
+                        create_numeric_display(command_data.get("distance", 0), "距离", "mm"),
+                        create_status_indicator(command_data.get("running", False), "运行中")
                     ])
                 ])
             ])
@@ -474,7 +546,7 @@ def create_command_tab(data):
     ])
 
 def create_drive_tab(data):
-    drive_data = data["drive"]
+    drive_data = data.get("drive", {})
     return dbc.Row([
         dbc.Col([
             dbc.Card([
@@ -483,16 +555,16 @@ def create_drive_tab(data):
                     dash_table.DataTable(
                         columns=[{"name": "参数", "id": "param"}, {"name": "值", "id": "value"}, {"name": "单位", "id": "unit"}],
                         data=[
-                            {"param": "自动模式", "value": str(drive_data["auto"]), "unit": ""},
-                            {"param": "快速速度", "value": drive_data["fastSpeed"], "unit": "units"},
-                            {"param": "慢速速度", "value": drive_data["slowSpeed"], "unit": "units"},
-                            {"param": "最大距离", "value": drive_data["maxDistance"], "unit": "mm"},
-                            {"param": "最大延迟", "value": drive_data["maxDelay"], "unit": "ms"},
-                            {"param": "超时延迟", "value": drive_data["overDelay"], "unit": "ms"},
-                            {"param": "延迟时间", "value": drive_data["delayTime"], "unit": "ms"},
-                            {"param": "力", "value": drive_data["force"], "unit": "N"},
-                            {"param": "启用力控制", "value": str(drive_data["enableForce"]), "unit": ""},
-                            {"param": "联锁", "value": str(drive_data["interlocked"]), "unit": ""}
+                            {"param": "自动模式", "value": str(drive_data.get("auto", False)), "unit": ""},
+                            {"param": "快速速度", "value": drive_data.get("fastSpeed", 0), "unit": "units"},
+                            {"param": "慢速速度", "value": drive_data.get("slowSpeed", 0), "unit": "units"},
+                            {"param": "最大距离", "value": drive_data.get("maxDistance", 0), "unit": "mm"},
+                            {"param": "最大延迟", "value": drive_data.get("maxDelay", 0), "unit": "ms"},
+                            {"param": "超时延迟", "value": drive_data.get("overDelay", 0), "unit": "ms"},
+                            {"param": "延迟时间", "value": drive_data.get("delayTime", 0), "unit": "ms"},
+                            {"param": "力", "value": drive_data.get("force", 0), "unit": "N"},
+                            {"param": "启用力控制", "value": str(drive_data.get("enableForce", False)), "unit": ""},
+                            {"param": "联锁", "value": str(drive_data.get("interlocked", False)), "unit": ""}
                         ],
                         style_cell={'textAlign': 'left'},
                         style_header={'fontWeight': 'bold'}
@@ -503,23 +575,23 @@ def create_drive_tab(data):
     ])
 
 def create_trans_tab(data):
-    trans_data = data["trans"]
+    trans_data = data.get("trans", {})
     return dbc.Row([
         dbc.Col([
             dbc.Card([
                 dbc.CardHeader("传输状态"),
                 dbc.CardBody([
                     dbc.Row([
-                        create_status_indicator(trans_data["outIdle"], "输出空闲"),
-                        create_status_indicator(trans_data["outlet"], "输出口"),
-                        create_status_indicator(trans_data["transmit"], "传输中"),
-                        create_status_indicator(trans_data["unload"], "卸载")
+                        create_status_indicator(trans_data.get("outIdle", False), "输出空闲"),
+                        create_status_indicator(trans_data.get("outlet", False), "输出口"),
+                        create_status_indicator(trans_data.get("transmit", False), "传输中"),
+                        create_status_indicator(trans_data.get("unload", False), "卸载")
                     ]),
                     dbc.Row([
-                        create_status_indicator(trans_data["handover"], "交接"),
-                        create_status_indicator(trans_data["inIdle"], "输入空闲"),
-                        create_status_indicator(trans_data["readyIn"], "准备输入"),
-                        create_status_indicator(trans_data["load"], "加载")
+                        create_status_indicator(trans_data.get("handover", False), "交接"),
+                        create_status_indicator(trans_data.get("inIdle", False), "输入空闲"),
+                        create_status_indicator(trans_data.get("readyIn", False), "准备输入"),
+                        create_status_indicator(trans_data.get("load", False), "加载")
                     ]),
                     html.Hr(),
                     dbc.Row([
@@ -527,7 +599,7 @@ def create_trans_tab(data):
                             html.H5("输入物体信息"),
                             dash_table.DataTable(
                                 columns=[{"name": "属性", "id": "prop"}, {"name": "值", "id": "value"}],
-                                data=[{"prop": k, "value": v} for k, v in trans_data["thingIn"].items()],
+                                data=[{"prop": k, "value": v} for k, v in trans_data.get("thingIn", {}).items()],
                                 style_cell={'textAlign': 'left'}
                             )
                         ], width=6),
@@ -535,7 +607,7 @@ def create_trans_tab(data):
                             html.H5("输出物体信息"),
                             dash_table.DataTable(
                                 columns=[{"name": "属性", "id": "prop"}, {"name": "值", "id": "value"}],
-                                data=[{"prop": k, "value": v} for k, v in trans_data["thingOut"].items()],
+                                data=[{"prop": k, "value": v} for k, v in trans_data.get("thingOut", {}).items()],
                                 style_cell={'textAlign': 'left'}
                             )
                         ], width=6)
@@ -549,7 +621,8 @@ def create_trans_tab(data):
 @callback(
     [Output("content-area", "children"),
      Output("json-display", "value"),
-     Output("data-store", "data")],
+     Output("data-store", "data"),
+     Output("api-error-alert", "children")],
     [Input("category-selector", "value"),
      Input("mode-tabs", "active_tab"),
      Input("save-btn", "n_clicks"),
@@ -563,26 +636,43 @@ def create_trans_tab(data):
 def update_content(selected_category, active_tab, save_clicks, reset_clicks, 
                    reload_clicks, auto_save, input_values, input_ids, stored_data):
     ctx_callback = ctx.triggered_id
+    error_alert = None
     
     # 重新加载数据
     if ctx_callback == "reload-btn" and reload_clicks:
         stored_data = load_data()
     
-    # 重置修改
+    # 重置修改 - 这里可以调用API的reset端点，但目前我们只是重新加载
     elif ctx_callback == "reset-btn" and reset_clicks:
         stored_data = load_data()
     
     # 保存数据
     elif (ctx_callback == "save-btn" and save_clicks) or ctx_callback == "auto-save-interval":
-        # 处理输入值更新
+        # 收集所有修改的字段
+        modified_data = {}
         for value, input_id in zip(input_values, input_ids):
             if value is not None:
                 # 解析字段路径
-                field_path = input_id["index"].split("-")
-                update_nested_value(stored_data, field_path, value)
+                field_path = input_id["index"]
+                # 转换为API路径格式
+                api_path = convert_to_api_path(field_path)
+                modified_data[api_path] = value
         
-        # 保存到文件
-        save_data(stored_data)
+        # 通过API逐个更新
+        for api_path, value in modified_data.items():
+            result = update_via_api(api_path, parse_value(value))
+            if "error" in result:
+                error_alert = dbc.Alert(
+                    result["error"],
+                    color="danger",
+                    dismissable=True,
+                    duration=5000
+                )
+                break
+        
+        # 重新加载数据以获取最新状态
+        if not error_alert:
+            stored_data = load_data()
     
     # 根据标签页显示内容
     if active_tab == "edit-tab":
@@ -601,17 +691,16 @@ def update_content(selected_category, active_tab, save_clicks, reset_clicks,
     
     json_display = json.dumps(stored_data, indent=2, ensure_ascii=False)
     
-    return content, json_display, stored_data
+    return content, json_display, stored_data, error_alert
 
 @callback(
     Output("save-status", "children"),
     [Input("save-btn", "n_clicks"),
      Input("reset-btn", "n_clicks"),
      Input("reload-btn", "n_clicks"),
-     Input("auto-save-interval", "n_intervals")],
-    [State("data-store", "data")]
+     Input("auto-save-interval", "n_intervals")]
 )
-def update_save_status(save_clicks, reset_clicks, reload_clicks, auto_save, data):
+def update_save_status(save_clicks, reset_clicks, reload_clicks, auto_save):
     ctx_callback = ctx.triggered_id
     timestamp = datetime.now().strftime("%H:%M:%S")
     
@@ -648,40 +737,46 @@ def toggle_json_modal(show_clicks, close_clicks, copy_clicks, is_open, json_text
     
     return is_open, json_text
 
-def update_nested_value(data, path, value):
-    """递归更新嵌套字典的值"""
-    if len(path) == 1:
-        key = path[0]
-        # 处理数组索引
-        if "[" in key and "]" in key:
-            array_key = key.split("[")[0]
-            index = int(key.split("[")[1].split("]")[0])
-            if array_key not in data:
-                data[array_key] = []
-            if len(data[array_key]) <= index:
-                data[array_key].append({})
-            sub_key = key.split(".")[-1] if "." in key else None
-            if sub_key:
-                data[array_key][index][sub_key] = parse_value(value)
+def convert_to_api_path(field_id):
+    """将字段ID转换为API路径"""
+    # 替换分隔符
+    path = field_id.replace("-", "/")
+    
+    # 处理数组索引
+    if "[" in path and "]" in path:
+        parts = []
+        current = ""
+        for char in path:
+            if char == "[":
+                if current:
+                    parts.append(current)
+                current = ""
+            elif char == "]":
+                if current:
+                    parts.append(current)
+                current = ""
             else:
-                data[array_key][index] = parse_value(value)
-        else:
-            data[key] = parse_value(value)
-    else:
-        key = path[0]
-        # 处理数组索引
-        if "[" in key and "]" in key:
-            array_key = key.split("[")[0]
-            index = int(key.split("[")[1].split("]")[0])
-            if array_key not in data:
-                data[array_key] = []
-            if len(data[array_key]) <= index:
-                data[array_key].append({})
-            update_nested_value(data[array_key][index], path[1:], value)
-        else:
-            if key not in data:
-                data[key] = {}
-            update_nested_value(data[key], path[1:], value)
+                current += char
+        
+        if current:
+            parts.append(current)
+        
+        # 移除空字符串
+        parts = [p for p in parts if p]
+        
+        # 如果是数字，保持原样，否则添加到路径
+        api_parts = []
+        for i, part in enumerate(parts):
+            if part.isdigit():
+                api_parts.append(part)
+            else:
+                # 处理嵌套路径
+                sub_parts = part.split("/")
+                api_parts.extend(sub_parts)
+        
+        path = "/".join(api_parts)
+    
+    return path
 
 def parse_value(value):
     """将字符串值转换为适当类型"""

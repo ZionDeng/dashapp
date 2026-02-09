@@ -80,6 +80,7 @@ async def get_data_by_path(path: str):
     except (KeyError, IndexError, TypeError):
         raise HTTPException(status_code=404, detail=f"路径 '{path}' 不存在")
 
+# 在 update_data 函数中添加检查逻辑
 @app.post("/update")
 async def update_data(request: UpdateRequest):
     """
@@ -94,8 +95,26 @@ async def update_data(request: UpdateRequest):
         "path": "sensors/signals/0/slowDown",
         "value": true
     }
+    
+    当 drive.auto 为 true 时，禁止修改数据
     """
     data = load_data()
+    
+    # 检查 drive/auto 是否为 true
+    try:
+        # 获取当前的 drive.auto 值
+        drive_auto = data["drive"]["auto"]
+        if drive_auto is True:
+            # 检查是否在尝试修改 drive.auto 本身（允许修改 drive.auto）
+            if request.path != "drive/auto":
+                raise HTTPException(
+                    status_code=403, 
+                    detail="当 auto=true 时，禁止修改数据。请先将 auto 设置为 false"
+                )
+    except (KeyError, IndexError, TypeError):
+        # 如果路径不存在，忽略这个检查
+        pass
+    
     keys = request.path.split('/')
     
     try:
